@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Controle Financeiro</title>
+<title>FinanceFlow — Controle Financeiro</title>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700;900&family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -515,17 +515,32 @@
   .exp-menu.hidden{display:none}
   .exp-menu button{display:block;width:100%;padding:10px 14px;background:none;border:none;color:var(--text);text-align:left;cursor:pointer;font:inherit;font-size:.85rem}
   .exp-menu button:hover{background:var(--surface3)}
+
+  #login{position:fixed;inset:0;z-index:1000;background:var(--bg);align-items:center;justify-content:center;padding:20px}
+  .login-box{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:32px;width:100%;max-width:380px}
+  body.locked header, body.locked main{display:none}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
 </head>
-<body>
+<body class="locked">
+<div id="login" style="display:none">
+  <form class="login-box" onsubmit="entrar(event)">
+    <div class="logo" style="justify-content:center;margin-bottom:6px"><div class="logo-dot"></div>FinanceFlow</div>
+    <p class="text-muted" style="text-align:center;font-size:.85rem;margin-bottom:22px">Entre para acessar o controle financeiro</p>
+    <div class="form-group"><label>Login</label><input id="login-user" autocomplete="username" required></div>
+    <div class="form-group" style="margin-top:12px"><label>Senha</label><input id="login-pass" type="password" autocomplete="current-password" required></div>
+    <label class="form-check" style="margin-top:14px"><input type="checkbox" id="login-keep"> Manter conectado neste aparelho</label>
+    <div id="login-err" style="color:var(--danger);font-size:.8rem;min-height:18px;margin:10px 0 6px"></div>
+    <button class="btn btn-primary w-full" style="justify-content:center" type="submit">Entrar</button>
+  </form>
+</div>
 
 <header>
   <div class="logo">
     <div class="logo-dot"></div>
-    Controle Financeiro
+    FinanceFlow
   </div>
   <nav>
     <button class="active" onclick="showTab('dashboard')">Dashboard</button>
@@ -534,6 +549,7 @@
     <button onclick="showTab('relatorio')">Relatório</button>
   </nav>
   <div class="header-right">
+    <button class="btn btn-ghost btn-sm" onclick="sair()" title="Sair">⎋ Sair</button>
     <button class="btn btn-ghost btn-sm" id="bell" onclick="showTab('dashboard')" title="Contas vencidas ou a vencer">🔔 <span id="bell-n">0</span></button>
     <div class="exp-wrap">
       <button class="btn btn-primary btn-sm" onclick="toggleExp()">⬇ Exportar</button>
@@ -1715,7 +1731,27 @@ function exportDOC(){
   baixar(new Blob(['\ufeff',html],{type:'application/msword'}),'financeiro-'+r.ym+'.doc');
 }
 
-init();
+
+// ===== Login =====
+const AUTH_HASH='d61aa5f5aea938bca107040797a012224005f6d1dca931aa4555f27b83cee20a';
+async function sha(t){ const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t)); return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join(''); }
+function isAuthed(){ return sessionStorage.getItem('ff_auth')===AUTH_HASH || localStorage.getItem('ff_auth')===AUTH_HASH; }
+let tentativas=0, bloqueio=0, iniciado=false;
+function abrir(){ document.body.classList.remove('locked'); $('login').style.display='none'; if(!iniciado){ iniciado=true; init(); } }
+async function entrar(e){
+  e.preventDefault();
+  const err=$('login-err');
+  if(Date.now()<bloqueio){ err.textContent='Muitas tentativas. Aguarde '+Math.ceil((bloqueio-Date.now())/1000)+'s.'; return; }
+  try{
+    const h=await sha('financeflow|'+$('login-user').value.trim().toLowerCase()+'|'+$('login-pass').value);
+    if(h===AUTH_HASH){ (($('login-keep').checked)?localStorage:sessionStorage).setItem('ff_auth',h); err.textContent=''; $('login-pass').value=''; abrir(); return; }
+  }catch(x){ err.textContent='Este navegador não suporta a verificação. Abra o arquivo no Chrome, Edge ou Firefox.'; return; }
+  tentativas++; if(tentativas>=5){ bloqueio=Date.now()+30000; tentativas=0; }
+  err.textContent='Login ou senha incorretos.'; $('login-pass').value='';
+}
+function sair(){ sessionStorage.removeItem('ff_auth'); localStorage.removeItem('ff_auth'); location.reload(); }
+if(isAuthed()) abrir(); else $('login').style.display='flex';
+
 </script>
 </body>
 </html>
