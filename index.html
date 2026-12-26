@@ -504,14 +504,28 @@
   .gap-12 { gap: 12px; }
   .justify-between { justify-content: space-between; }
   .w-full { width: 100%; }
+
+  .alert{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:var(--radius-sm);margin-bottom:8px;font-size:.85rem;border:1px solid}
+  .alert.late{background:var(--danger-dim);border-color:rgba(248,113,113,.3)}
+  .alert.soon{background:var(--warn-dim);border-color:rgba(251,191,36,.3)}
+  .alert .grow{flex:1}
+  #bell.has{border-color:var(--danger);color:var(--danger)}
+  .exp-wrap{position:relative}
+  .exp-menu{position:absolute;right:0;top:115%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;overflow:hidden;min-width:140px;z-index:150}
+  .exp-menu.hidden{display:none}
+  .exp-menu button{display:block;width:100%;padding:10px 14px;background:none;border:none;color:var(--text);text-align:left;cursor:pointer;font:inherit;font-size:.85rem}
+  .exp-menu button:hover{background:var(--surface3)}
 </style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
 </head>
 <body>
 
 <header>
   <div class="logo">
     <div class="logo-dot"></div>
-    Finance
+    Controle Financeiro
   </div>
   <nav>
     <button class="active" onclick="showTab('dashboard')">Dashboard</button>
@@ -520,6 +534,15 @@
     <button onclick="showTab('relatorio')">Relatório</button>
   </nav>
   <div class="header-right">
+    <button class="btn btn-ghost btn-sm" id="bell" onclick="showTab('dashboard')" title="Contas vencidas ou a vencer">🔔 <span id="bell-n">0</span></button>
+    <div class="exp-wrap">
+      <button class="btn btn-primary btn-sm" onclick="toggleExp()">⬇ Exportar</button>
+      <div class="exp-menu hidden" id="exp-menu">
+        <button onclick="exportPDF()">📄 PDF</button>
+        <button onclick="exportXLSX()">📊 Excel</button>
+        <button onclick="exportDOC()">📝 Word</button>
+      </div>
+    </div>
     <div class="eur-rate" onclick="fetchEurRate()" title="Clique para atualizar">
       <div class="rate-dot"></div>
       <span id="eur-rate-label">EUR/BRL: carregando...</span>
@@ -540,6 +563,7 @@
       </div>
     </div>
 
+    <div id="alerts"></div>
     <div id="carryover-banner" class="carryover-box" style="display:none">
       <div>
         <div class="carryover-label">Saldo transportado do mês anterior</div>
@@ -638,7 +662,8 @@
         <div class="month-label" id="sal-month-label">—</div>
         <button onclick="changeMonth(1)">›</button>
       </div>
-      <button class="btn btn-primary" onclick="showAddSalario()">+ Adicionar Pessoa</button>
+      <button class="btn btn-ghost" onclick="copiarSalariosAnterior()">📋 Copiar do mês anterior</button>
+      <button class="btn btn-primary" onclick="showAddSalario()">+ Registrar recebimento</button>
     </div>
 
     <div class="two-col">
@@ -692,18 +717,11 @@
           <table>
             <thead>
               <tr>
-                <th>Descrição</th>
-                <th>Categoria</th>
-                <th>Moeda</th>
-                <th>Valor Original</th>
-                <th>Valor EUR</th>
-                <th>Recorrência</th>
-                <th>Parcelas</th>
-                <th></th>
+                <th>Vencimento</th><th>Descrição</th><th>Categoria</th><th>Moeda</th><th>Valor Original</th><th>Valor EUR</th><th>Parcela</th><th>Pago</th><th></th>
               </tr>
             </thead>
             <tbody id="desp-table">
-              <tr><td colspan="8"><div class="empty"><div class="empty-icon">💸</div><p>Nenhuma despesa cadastrada</p></div></td></tr>
+              <tr><td colspan="9"><div class="empty"><div class="empty-icon">💸</div><p>Nenhuma despesa cadastrada</p></div></td></tr>
             </tbody>
           </table>
         </div>
@@ -794,7 +812,7 @@
     </div>
     <div class="form-row mt-8">
       <div class="form-group" style="flex:2">
-        <label>Salário (€)</label>
+        <label>Valor recebido neste mês (€)</label>
         <input type="number" id="sal-valor" placeholder="0,00" step="0.01" min="0" />
       </div>
       <div class="form-group" style="flex:1;min-width:120px">
@@ -802,20 +820,8 @@
         <input type="month" id="sal-mes" />
       </div>
     </div>
-    <div class="form-row mt-8" style="align-items:center">
-      <label class="form-check">
-        <input type="checkbox" id="sal-recorrente" onchange="toggleSalRecorrencia()" />
-        Repetir mensalmente
-      </label>
-    </div>
-    <div id="sal-recor-opts" style="display:none" class="mt-8">
-      <div class="form-row">
-        <div class="form-group">
-          <label>Até (mês)</label>
-          <input type="month" id="sal-ate" />
-        </div>
-      </div>
-    </div>
+    <div class="form-row mt-8"><div class="form-group"><label>Tipo de recebimento</label>
+        <select id="sal-tipo"><option value="Salário">Salário</option><option value="Extra">Extra / hora extra</option><option value="Outro">Outro</option></select></div></div>
     <div class="modal-actions">
       <button class="btn btn-ghost" onclick="closeModal('modal-salario')">Cancelar</button>
       <button class="btn btn-primary" onclick="saveSalario()">Salvar</button>
@@ -827,16 +833,9 @@
 <div class="modal-bg hidden" id="modal-despesa">
   <div class="modal">
     <h3 id="desp-modal-title">Adicionar Despesa</h3>
-    <div class="form-row">
-      <div class="form-group" style="flex:3">
-        <label>Descrição</label>
-        <input type="text" id="desp-desc" placeholder="Ex: Aluguel, Supermercado..." />
-      </div>
-    </div>
+    <div class="form-row"><div class="form-group" style="flex:3"><label>Descrição</label><input type="text" id="desp-desc" placeholder="Ex: Aluguel, Cartão, Sofá..." /></div></div>
     <div class="form-row mt-8">
-      <div class="form-group" style="flex:2">
-        <label>Categoria</label>
-        <select id="desp-cat">
+      <div class="form-group" style="flex:2"><label>Categoria</label><select id="desp-cat">
           <option value="Moradia">🏠 Moradia</option>
           <option value="Alimentação">🛒 Alimentação</option>
           <option value="Transporte">🚗 Transporte</option>
@@ -847,59 +846,25 @@
           <option value="Tecnologia">💻 Tecnologia</option>
           <option value="Seguros">🛡 Seguros</option>
           <option value="Outros">📦 Outros</option>
-        </select>
-      </div>
-      <div class="form-group" style="flex:1;min-width:100px">
-        <label>Moeda</label>
-        <select id="desp-moeda" onchange="onMoedaChange()">
-          <option value="EUR">€ EUR</option>
-          <option value="BRL">R$ BRL</option>
-        </select>
-      </div>
+        </select></div>
+      <div class="form-group" style="min-width:100px"><label>Moeda</label>
+        <select id="desp-moeda" onchange="calcEurPreview()"><option value="EUR">€ EUR</option><option value="BRL">R$ BRL</option></select></div>
     </div>
     <div class="form-row mt-8">
-      <div class="form-group" style="flex:2">
-        <label>Valor</label>
-        <input type="number" id="desp-valor" placeholder="0,00" step="0.01" min="0" oninput="calcEurPreview()" />
-      </div>
-      <div class="form-group" style="flex:1;min-width:130px">
-        <label>Data / Mês</label>
-        <input type="month" id="desp-mes" />
-      </div>
+      <div class="form-group" style="flex:2"><label>Valor total</label><input type="number" id="desp-valor" placeholder="0,00" step="0.01" min="0" oninput="calcEurPreview()" /></div>
+      <div class="form-group" style="flex:2"><label>Vencimento (1ª parcela)</label><input type="date" id="desp-venc" /></div>
     </div>
-    <div id="eur-preview" style="display:none;margin-top:8px" class="badge badge-warn">
-      ≈ € <span id="eur-preview-val">0,00</span> (taxa: <span id="eur-preview-rate">—</span>)
+    <div id="desp-multi" class="form-row mt-8">
+      <div class="form-group"><label>Pagamento</label>
+        <select id="desp-tipo" onchange="onTipoChange()">
+          <option value="unica">À vista / uma vez</option>
+          <option value="parcelada">Parcelado (divide o total)</option>
+          <option value="recorrente">Recorrente (repete o valor)</option>
+        </select></div>
+      <div class="form-group" id="desp-vezes-wrap" style="display:none"><label>Em quantas vezes</label>
+        <input type="number" id="desp-vezes" min="2" max="120" placeholder="Ex: 6" oninput="calcEurPreview()" /></div>
     </div>
-    <div class="form-row mt-8" style="align-items:center">
-      <label class="form-check">
-        <input type="checkbox" id="desp-recorrente" onchange="toggleDespRecorrencia()" />
-        Despesa recorrente
-      </label>
-      <label class="form-check" style="margin-left:16px">
-        <input type="checkbox" id="desp-parcelado" onchange="toggleParcelado()" />
-        Parcelado
-      </label>
-    </div>
-    <div id="desp-recor-opts" style="display:none" class="mt-8">
-      <div class="form-row">
-        <div class="form-group">
-          <label>Repetir por quantos meses</label>
-          <input type="number" id="desp-recor-meses" placeholder="Ex: 12" min="1" max="120" />
-        </div>
-      </div>
-    </div>
-    <div id="desp-parcela-opts" style="display:none" class="mt-8">
-      <div class="form-row">
-        <div class="form-group">
-          <label>Número de parcelas</label>
-          <input type="number" id="desp-parcelas" placeholder="Ex: 12" min="2" max="120" oninput="calcEurPreview()" />
-        </div>
-        <div class="form-group" style="flex:2">
-          <label>Valor total (calc automático)</label>
-          <input type="text" id="desp-total-preview" readonly style="opacity:0.6" />
-        </div>
-      </div>
-    </div>
+    <div id="desp-preview" class="badge badge-warn" style="display:none;margin-top:10px;white-space:normal"></div>
     <div class="modal-actions">
       <button class="btn btn-ghost" onclick="closeModal('modal-despesa')">Cancelar</button>
       <button class="btn btn-primary" onclick="saveDespesa()">Salvar</button>
@@ -947,7 +912,6 @@ function init() {
   }
   // Set default month inputs
   document.getElementById('sal-mes').value = state.currentMonth;
-  document.getElementById('desp-mes').value = state.currentMonth;
   updateMonthLabels();
   fetchEurRate();
   renderAll();
@@ -955,13 +919,13 @@ function init() {
 
 function loadState() {
   try {
-    const s = localStorage.getItem('finance_state');
+    const s = localStorage.getItem('financeflow_state');
     if (s) state = {...state, ...JSON.parse(s)};
   } catch(e) {}
 }
 
 function saveState() {
-  localStorage.setItem('finance_state', JSON.stringify(state));
+  localStorage.setItem('financeflow_state', JSON.stringify(state));
 }
 
 // ============================
@@ -1050,57 +1014,8 @@ function openModal(id) { document.getElementById(id).classList.remove('hidden');
 // ============================
 let editingSalId = null;
 
-function showAddSalario(id) {
-  editingSalId = id || null;
-  const modal = document.getElementById('modal-salario');
-  document.getElementById('sal-modal-title').textContent = id ? 'Editar Salário' : 'Adicionar Pessoa / Salário';
-  if (id) {
-    const s = state.salarios.find(x => x.id === id);
-    document.getElementById('sal-nome').value = s.nome;
-    document.getElementById('sal-cor').value = s.cor;
-    document.getElementById('sal-valor').value = s.valor;
-    document.getElementById('sal-mes').value = s.mes;
-    document.getElementById('sal-recorrente').checked = s.recorrente;
-    document.getElementById('sal-ate').value = s.ate || '';
-    document.getElementById('sal-recor-opts').style.display = s.recorrente ? 'block' : 'none';
-  } else {
-    document.getElementById('sal-nome').value = '';
-    document.getElementById('sal-cor').value = '#6ee7b7';
-    document.getElementById('sal-valor').value = '';
-    document.getElementById('sal-mes').value = state.currentMonth;
-    document.getElementById('sal-recorrente').checked = false;
-    document.getElementById('sal-ate').value = '';
-    document.getElementById('sal-recor-opts').style.display = 'none';
-  }
-  openModal('modal-salario');
-}
 
-function toggleSalRecorrencia() {
-  const chk = document.getElementById('sal-recorrente').checked;
-  document.getElementById('sal-recor-opts').style.display = chk ? 'block' : 'none';
-}
 
-function saveSalario() {
-  const nome = document.getElementById('sal-nome').value.trim();
-  const valor = parseFloat(document.getElementById('sal-valor').value);
-  const mes = document.getElementById('sal-mes').value;
-  const cor = document.getElementById('sal-cor').value;
-  const recorrente = document.getElementById('sal-recorrente').checked;
-  const ate = document.getElementById('sal-ate').value;
-
-  if (!nome || isNaN(valor) || !mes) { showToast('Preencha todos os campos', 'error'); return; }
-
-  if (editingSalId) {
-    const idx = state.salarios.findIndex(x => x.id === editingSalId);
-    state.salarios[idx] = {...state.salarios[idx], nome, valor, mes, cor, recorrente, ate};
-  } else {
-    state.salarios.push({ id: uid(), nome, valor, mes, cor, recorrente, ate });
-  }
-  saveState();
-  closeModal('modal-salario');
-  showToast('Salário salvo!', 'success');
-  renderAll();
-}
 
 function deleteSalario(id) {
   if(!confirm('Remover este salário?')) return;
@@ -1110,15 +1025,6 @@ function deleteSalario(id) {
   renderAll();
 }
 
-function getSalariosForMonth(ym) {
-  return state.salarios.filter(s => {
-    if (!s.recorrente) return s.mes === ym;
-    // recorrente: starts from s.mes, ends at s.ate (or forever)
-    if (ym < s.mes) return false;
-    if (s.ate && ym > s.ate) return false;
-    return true;
-  });
-}
 
 // ============================
 // DESPESAS
@@ -1126,132 +1032,10 @@ function getSalariosForMonth(ym) {
 let editingDespId = null;
 let catFilter = 'all';
 
-function showAddDespesa(id) {
-  editingDespId = id || null;
-  document.getElementById('desp-modal-title').textContent = id ? 'Editar Despesa' : 'Adicionar Despesa';
-  if (id) {
-    const d = state.despesas.find(x => x.id === id);
-    document.getElementById('desp-desc').value = d.desc;
-    document.getElementById('desp-cat').value = d.cat;
-    document.getElementById('desp-moeda').value = d.moeda;
-    document.getElementById('desp-valor').value = d.valor;
-    document.getElementById('desp-mes').value = d.mes;
-    document.getElementById('desp-recorrente').checked = d.recorrente;
-    document.getElementById('desp-parcelado').checked = d.parcelado;
-    document.getElementById('desp-recor-meses').value = d.recorMeses || '';
-    document.getElementById('desp-parcelas').value = d.parcelas || '';
-    document.getElementById('desp-recor-opts').style.display = d.recorrente ? 'block' : 'none';
-    document.getElementById('desp-parcela-opts').style.display = d.parcelado ? 'block' : 'none';
-  } else {
-    document.getElementById('desp-desc').value = '';
-    document.getElementById('desp-cat').value = 'Outros';
-    document.getElementById('desp-moeda').value = 'EUR';
-    document.getElementById('desp-valor').value = '';
-    document.getElementById('desp-mes').value = state.currentMonth;
-    document.getElementById('desp-recorrente').checked = false;
-    document.getElementById('desp-parcelado').checked = false;
-    document.getElementById('desp-recor-meses').value = '';
-    document.getElementById('desp-parcelas').value = '';
-    document.getElementById('desp-recor-opts').style.display = 'none';
-    document.getElementById('desp-parcela-opts').style.display = 'none';
-    document.getElementById('eur-preview').style.display = 'none';
-  }
-  calcEurPreview();
-  onMoedaChange();
-  openModal('modal-despesa');
-}
 
-function toggleDespRecorrencia() {
-  const chk = document.getElementById('desp-recorrente').checked;
-  document.getElementById('desp-recor-opts').style.display = chk ? 'block' : 'none';
-  if (chk) {
-    document.getElementById('desp-parcelado').checked = false;
-    document.getElementById('desp-parcela-opts').style.display = 'none';
-  }
-}
-function toggleParcelado() {
-  const chk = document.getElementById('desp-parcelado').checked;
-  document.getElementById('desp-parcela-opts').style.display = chk ? 'block' : 'none';
-  if (chk) {
-    document.getElementById('desp-recorrente').checked = false;
-    document.getElementById('desp-recor-opts').style.display = 'none';
-  }
-  calcEurPreview();
-}
 
-function onMoedaChange() {
-  const moeda = document.getElementById('desp-moeda').value;
-  document.getElementById('eur-preview').style.display = moeda === 'BRL' ? 'flex' : 'none';
-  calcEurPreview();
-}
 
-function calcEurPreview() {
-  const moeda = document.getElementById('desp-moeda').value;
-  const valor = parseFloat(document.getElementById('desp-valor').value) || 0;
-  const parcelas = parseInt(document.getElementById('desp-parcelas').value) || 1;
-  const parcelado = document.getElementById('desp-parcelado').checked;
-  const valorParcela = parcelado && parcelas > 1 ? valor / parcelas : valor;
 
-  if (moeda === 'BRL') {
-    const eur = brlToEur(valorParcela);
-    document.getElementById('eur-preview-val').textContent = fmt(eur);
-    document.getElementById('eur-preview-rate').textContent = state.eurRate ? state.eurRate.toFixed(2) : '—';
-    document.getElementById('eur-preview').style.display = 'flex';
-  } else {
-    document.getElementById('eur-preview').style.display = 'none';
-  }
-
-  if (parcelado && parcelas > 1) {
-    const total = moeda === 'BRL' ? `R$ ${fmtBRL(valor)}` : `€ ${fmt(valor)}`;
-    document.getElementById('desp-total-preview').value = `${parcelas}x de ${moeda === 'BRL' ? 'R$ '+fmtBRL(valorParcela) : '€ '+fmt(valorParcela)} = ${total}`;
-  }
-}
-
-function saveDespesa() {
-  const desc = document.getElementById('desp-desc').value.trim();
-  const cat = document.getElementById('desp-cat').value;
-  const moeda = document.getElementById('desp-moeda').value;
-  const valor = parseFloat(document.getElementById('desp-valor').value);
-  const mes = document.getElementById('desp-mes').value;
-  const recorrente = document.getElementById('desp-recorrente').checked;
-  const parcelado = document.getElementById('desp-parcelado').checked;
-  const recorMeses = parseInt(document.getElementById('desp-recor-meses').value) || 1;
-  const parcelas = parseInt(document.getElementById('desp-parcelas').value) || 1;
-
-  if (!desc || isNaN(valor) || !mes) { showToast('Preencha todos os campos', 'error'); return; }
-
-  if (editingDespId) {
-    const idx = state.despesas.findIndex(x => x.id === editingDespId);
-    state.despesas[idx] = {...state.despesas[idx], desc, cat, moeda, valor, mes, recorrente, recorMeses, parcelado, parcelas};
-  } else {
-    const grupoId = uid();
-    if (recorrente) {
-      // Create N months
-      for (let i = 0; i < recorMeses; i++) {
-        const [y, m] = mes.split('-').map(Number);
-        const d = new Date(y, m - 1 + i, 1);
-        const mStr = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-        state.despesas.push({ id: uid(), desc, cat, moeda, valor, mes: mStr, recorrente: true, recorMeses, parcelado: false, parcelas: 1, parcelaAtual: 1, grupoId });
-      }
-    } else if (parcelado && parcelas > 1) {
-      const valorParcela = valor / parcelas;
-      for (let i = 0; i < parcelas; i++) {
-        const [y, m] = mes.split('-').map(Number);
-        const d = new Date(y, m - 1 + i, 1);
-        const mStr = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-        state.despesas.push({ id: uid(), desc: `${desc} (${i+1}/${parcelas})`, cat, moeda, valor: valorParcela, mes: mStr, recorrente: false, recorMeses: 1, parcelado: true, parcelas, parcelaAtual: i+1, grupoId });
-      }
-    } else {
-      state.despesas.push({ id: uid(), desc, cat, moeda, valor, mes, recorrente: false, recorMeses: 1, parcelado: false, parcelas: 1, parcelaAtual: 1, grupoId: uid() });
-    }
-  }
-
-  saveState();
-  closeModal('modal-despesa');
-  showToast('Despesa salva!', 'success');
-  updateCatChips();
-  renderAll();
-}
 
 function deleteDespesa(id) {
   const d = state.despesas.find(x => x.id === id);
@@ -1267,9 +1051,6 @@ function deleteDespesa(id) {
   renderAll();
 }
 
-function getDespesasForMonth(ym) {
-  return state.despesas.filter(d => d.mes === ym);
-}
 
 function getDespEurValue(d) {
   if (d.moeda === 'EUR') return d.valor;
@@ -1303,12 +1084,6 @@ function updateCatChips() {
 // ============================
 // RENDER ALL
 // ============================
-function renderAll() {
-  renderDashboard();
-  renderSalarios();
-  renderDespesas();
-  renderRelatorio();
-}
 
 // ============================
 // COMPUTE MONTH DATA
@@ -1526,7 +1301,7 @@ function renderSalarios() {
     const orig = state.salarios.find(x => x.id === s.id);
     return `<div class="person-row">
       <div class="person-avatar" style="background:${s.cor}22;color:${s.cor}">${s.nome.charAt(0).toUpperCase()}</div>
-      <div class="person-name">${s.nome}</div>
+      <div class="person-name">${s.nome} <span class="badge badge-gray">${s.tipo||'Salário'}</span></div>
       ${s.recorrente ? '<span class="badge badge-blue" style="font-size:0.7rem">🔄 Mensal</span>' : ''}
       <div class="person-amount text-accent">${fmtEur(s.valor)}</div>
       <button class="btn btn-ghost btn-sm btn-icon" onclick="showAddSalario('${s.id}')" title="Editar">✏️</button>
@@ -1553,46 +1328,6 @@ function renderSalarios() {
 // ============================
 // DESPESAS RENDER
 // ============================
-function renderDespesas() {
-  const ym = state.currentMonth;
-  document.getElementById('desp-month-label').textContent = `${MONTHS_PT[parseInt(ym.split('-')[1])-1]} ${ym.split('-')[0]}`;
-  updateCatChips();
-
-  let desps = getDespesasForMonth(ym);
-  if (catFilter !== 'all') desps = desps.filter(d => d.cat === catFilter);
-
-  document.getElementById('desp-count').textContent = `${desps.length} ite${desps.length !== 1 ? 'ns' : 'm'}`;
-  const tbody = document.getElementById('desp-table');
-
-  if (!desps.length) {
-    tbody.innerHTML = '<tr><td colspan="8"><div class="empty"><div class="empty-icon">💸</div><p>Nenhuma despesa para este mês</p></div></td></tr>';
-    return;
-  }
-
-  tbody.innerHTML = desps.map(d => {
-    const eurVal = getDespEurValue(d);
-    const orig = d.moeda === 'EUR' ? fmtEur(d.valor) : `R$ ${fmtBRL(d.valor)}`;
-    const color = CATS_COLORS[d.cat] || '#94a3b8';
-    const recur = d.recorrente ? '<span class="badge badge-blue">🔄</span>' :
-                  d.parcelado ? `<span class="badge badge-purple">📦</span>` : '—';
-    const parcInfo = d.parcelado ? `<span class="installment-info">📦 ${d.parcelaAtual}/${d.parcelas}</span>` : '—';
-    return `<tr>
-      <td>${d.desc}</td>
-      <td><span class="badge" style="background:${color}22;color:${color}">${d.cat}</span></td>
-      <td><span class="badge ${d.moeda==='EUR'?'badge-green':'badge-warn'}">${d.moeda}</span></td>
-      <td class="text-mono">${orig}</td>
-      <td class="text-mono">${fmtEur(eurVal)}</td>
-      <td>${recur}</td>
-      <td>${parcInfo}</td>
-      <td>
-        <div class="flex gap-8">
-          <button class="btn btn-ghost btn-sm btn-icon" onclick="showAddDespesa('${d.id}')" title="Editar">✏️</button>
-          <button class="btn btn-danger btn-sm btn-icon" onclick="deleteDespesa('${d.id}')" title="Remover">🗑</button>
-        </div>
-      </td>
-    </tr>`;
-  }).join('');
-}
 
 // ============================
 // RELATÓRIO RENDER
@@ -1794,6 +1529,192 @@ document.querySelectorAll('.modal-bg').forEach(bg => {
 // ============================
 // BOOTSTRAP
 // ============================
+
+// ===== v2: recebimentos por mês, vencimentos, alertas e exportação =====
+const ALERT_DAYS = 7;
+const $ = id => document.getElementById(id);
+const H_DESP = ['Vencimento','Descrição','Categoria','Moeda','Valor original','Valor EUR','Parcela','Pago'];
+const n2 = n => (n<0?'-':'') + fmt(n);
+function mn(ym){ const [y,m]=ym.split('-'); return MONTHS_PT[m-1]+' '+y; }
+function todayISO(){ const t=new Date(); return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0'); }
+function fmtDate(iso){ const [y,m,d]=iso.split('-'); return d+'/'+m+'/'+y; }
+function esc(x){ return String(x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function vencOf(d){ return d.venc || (d.mes+'-01'); }
+function byVenc(a,b){ const x=vencOf(a),y=vencOf(b); return x<y?-1:x>y?1:0; }
+function dias(iso){ return Math.round((new Date(iso+'T00:00:00')-new Date(todayISO()+'T00:00:00'))/864e5); }
+function addMonthsDate(iso,i){
+  const [y,m,d]=iso.split('-').map(Number);
+  const last=new Date(y,m-1+i+1,0).getDate();
+  const dt=new Date(y,m-1+i,Math.min(d,last));
+  return dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0')+'-'+String(dt.getDate()).padStart(2,'0');
+}
+
+// ---- Receitas: valor exato recebido em cada mês ----
+function getSalariosForMonth(ym){ return state.salarios.filter(s=>s.mes===ym); }
+function showAddSalario(id){
+  editingSalId=id||null;
+  const s=id?state.salarios.find(x=>x.id===id):null;
+  $('sal-modal-title').textContent=s?'Editar recebimento':'Registrar recebimento';
+  $('sal-nome').value=s?s.nome:'';
+  $('sal-cor').value=s?s.cor:'#6ee7b7';
+  $('sal-valor').value=s?s.valor:'';
+  $('sal-mes').value=s?s.mes:state.currentMonth;
+  $('sal-tipo').value=s?(s.tipo||'Salário'):'Salário';
+  openModal('modal-salario');
+}
+function saveSalario(){
+  const nome=$('sal-nome').value.trim(), valor=parseFloat($('sal-valor').value), mes=$('sal-mes').value;
+  if(!nome||isNaN(valor)||!mes){ showToast('Preencha nome, valor e mês','error'); return; }
+  const dados={nome,valor,mes,cor:$('sal-cor').value,tipo:$('sal-tipo').value,recorrente:false};
+  if(editingSalId){ const i=state.salarios.findIndex(x=>x.id===editingSalId); state.salarios[i]={...state.salarios[i],...dados}; }
+  else state.salarios.push({id:uid(),...dados});
+  saveState(); closeModal('modal-salario'); showToast('Recebimento salvo!','success'); renderAll();
+}
+function copiarSalariosAnterior(){
+  const [y,m]=state.currentMonth.split('-').map(Number), d=new Date(y,m-2,1);
+  const prev=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+  const src=state.salarios.filter(s=>s.mes===prev&&(s.tipo||'Salário')==='Salário');
+  if(!src.length){ showToast('Nenhum salário no mês anterior','error'); return; }
+  src.forEach(s=>{ if(!state.salarios.some(x=>x.mes===state.currentMonth&&x.nome===s.nome&&(x.tipo||'Salário')==='Salário')) state.salarios.push({...s,id:uid(),mes:state.currentMonth}); });
+  saveState(); renderAll(); showToast('Copiado! Ajuste o valor de cada um se precisar.','success');
+}
+
+// ---- Despesas: vencimento + parcelas ----
+function getDespesasForMonth(ym){ return state.despesas.filter(d=>d.mes===ym).sort(byVenc); }
+function showAddDespesa(id){
+  editingDespId=id||null;
+  const d=id?state.despesas.find(x=>x.id===id):null;
+  $('desp-modal-title').textContent=d?'Editar Despesa':'Adicionar Despesa';
+  $('desp-desc').value=d?d.desc:'';
+  $('desp-cat').value=d?d.cat:'Outros';
+  $('desp-moeda').value=d?d.moeda:'EUR';
+  $('desp-valor').value=d?d.valor:'';
+  $('desp-venc').value=d?vencOf(d):(todayISO().slice(0,7)===state.currentMonth?todayISO():state.currentMonth+'-01');
+  $('desp-tipo').value='unica'; $('desp-vezes').value='';
+  $('desp-multi').style.display=d?'none':'flex';
+  $('desp-vezes-wrap').style.display='none';
+  calcEurPreview(); openModal('modal-despesa');
+}
+function onTipoChange(){ $('desp-vezes-wrap').style.display=$('desp-tipo').value==='unica'?'none':'flex'; calcEurPreview(); }
+function calcEurPreview(){
+  const v=parseFloat($('desp-valor').value)||0, n=parseInt($('desp-vezes').value)||1, tipo=$('desp-tipo').value, moeda=$('desp-moeda').value, ed=!!editingDespId;
+  const mo=x=>(moeda==='BRL'?'R$ ':'€ ')+fmtBRL(x);
+  const parc=!ed&&tipo==='parcelada'&&n>1, rec=!ed&&tipo==='recorrente'&&n>1;
+  const por=parc?v/n:v;
+  let t='';
+  if(parc) t+=n+'x de '+mo(por)+'. ';
+  if(rec) t+='Repete '+n+' meses de '+mo(v)+'. ';
+  if(moeda==='BRL'&&v>0) t+='≈ € '+fmt(brlToEur(por))+(parc||rec?' por mês':'')+' (1 € = R$ '+(state.eurRate?state.eurRate.toFixed(2):'—')+')';
+  $('desp-preview').textContent=t; $('desp-preview').style.display=t?'inline-flex':'none';
+}
+function saveDespesa(){
+  const desc=$('desp-desc').value.trim(), cat=$('desp-cat').value, moeda=$('desp-moeda').value, valor=parseFloat($('desp-valor').value), venc=$('desp-venc').value, tipo=$('desp-tipo').value;
+  const n=Math.max(1,parseInt($('desp-vezes').value)||1);
+  if(!desc||isNaN(valor)||!venc){ showToast('Preencha descrição, valor e vencimento','error'); return; }
+  if(editingDespId){
+    const i=state.despesas.findIndex(x=>x.id===editingDespId);
+    Object.assign(state.despesas[i],{desc,cat,moeda,valor,venc,mes:venc.slice(0,7)});
+  } else {
+    const vezes=tipo==='unica'?1:n, grupoId=uid();
+    const base=tipo==='parcelada'?Math.floor(valor/vezes*100)/100:valor;
+    for(let i=0;i<vezes;i++){
+      const v=(tipo==='parcelada'&&i===vezes-1)?Math.round((valor-base*(vezes-1))*100)/100:base;
+      const dv=addMonthsDate(venc,i);
+      state.despesas.push({id:uid(),desc:tipo==='parcelada'&&vezes>1?desc+' ('+(i+1)+'/'+vezes+')':desc,cat,moeda,valor:v,venc:dv,mes:dv.slice(0,7),pago:false,
+        recorrente:tipo==='recorrente'&&vezes>1,parcelado:tipo==='parcelada'&&vezes>1,parcelas:vezes,parcelaAtual:i+1,grupoId});
+    }
+  }
+  saveState(); closeModal('modal-despesa'); showToast('Despesa salva!','success'); updateCatChips(); renderAll();
+}
+function togglePago(id){ const d=state.despesas.find(x=>x.id===id); if(!d) return; d.pago=!d.pago; saveState(); renderAll(); }
+function renderDespesas(){
+  const ym=state.currentMonth; $('desp-month-label').textContent=mn(ym); updateCatChips();
+  let desps=getDespesasForMonth(ym); if(catFilter!=='all') desps=desps.filter(d=>d.cat===catFilter);
+  $('desp-count').textContent=desps.length+' ite'+(desps.length!==1?'ns':'m');
+  const tb=$('desp-table');
+  if(!desps.length){ tb.innerHTML='<tr><td colspan="9"><div class="empty"><div class="empty-icon">💸</div><p>Nenhuma despesa para este mês</p></div></td></tr>'; return; }
+  const hoje=todayISO();
+  tb.innerHTML=desps.map(d=>{
+    const v=vencOf(d), late=!d.pago&&v<hoje, color=CATS_COLORS[d.cat]||'#94a3b8';
+    const orig=d.moeda==='EUR'?fmtEur(d.valor):'R$ '+fmtBRL(d.valor);
+    const parc=d.parcelado?'📦 '+d.parcelaAtual+'/'+d.parcelas:d.recorrente?'🔄 '+d.parcelaAtual+'/'+d.parcelas:'—';
+    return `<tr style="${d.pago?'opacity:.55':''}">
+      <td class="text-mono" style="${late?'color:var(--danger)':''}">${fmtDate(v)}${late?' ⚠':''}</td>
+      <td>${esc(d.desc)}</td>
+      <td><span class="badge" style="background:${color}22;color:${color}">${d.cat}</span></td>
+      <td><span class="badge ${d.moeda==='EUR'?'badge-green':'badge-warn'}">${d.moeda}</span></td>
+      <td class="text-mono">${orig}</td>
+      <td class="text-mono">${fmtEur(getDespEurValue(d))}</td>
+      <td style="font-size:.8rem">${parc}</td>
+      <td><input type="checkbox" ${d.pago?'checked':''} onchange="togglePago('${d.id}')" style="accent-color:var(--accent);width:16px;height:16px;cursor:pointer"></td>
+      <td><div class="flex gap-8">
+        <button class="btn btn-ghost btn-sm btn-icon" onclick="showAddDespesa('${d.id}')" title="Editar">✏️</button>
+        <button class="btn btn-danger btn-sm btn-icon" onclick="deleteDespesa('${d.id}')" title="Remover">🗑</button></div></td></tr>`;
+  }).join('');
+}
+
+// ---- Alertas de vencimento ----
+function getAlerts(){ return state.despesas.filter(d=>!d.pago&&dias(vencOf(d))<=ALERT_DAYS).sort(byVenc); }
+function renderAlerts(){
+  const al=getAlerts();
+  $('bell-n').textContent=al.length; $('bell').classList.toggle('has',al.length>0);
+  let h=al.slice(0,8).map(d=>{
+    const n=dias(vencOf(d)), late=n<0;
+    const txt=late?'atrasada há '+(-n)+' dia'+(-n>1?'s':''):n===0?'vence hoje':n===1?'vence amanhã':'vence em '+n+' dias';
+    const val=d.moeda==='BRL'?'R$ '+fmtBRL(d.valor):fmtEur(d.valor);
+    return `<div class="alert ${late?'late':'soon'}"><span>${late?'⚠️':'🔔'}</span>
+      <span class="grow"><b>${esc(d.desc)}</b> · ${fmtDate(vencOf(d))} · ${txt} · ${val}</span>
+      <button class="btn btn-ghost btn-sm" onclick="togglePago('${d.id}')">Marcar pago</button></div>`;
+  }).join('');
+  if(al.length>8) h+=`<div class="text-muted" style="font-size:.8rem;margin-bottom:8px">+ ${al.length-8} outras contas pendentes</div>`;
+  if('Notification' in window&&Notification.permission==='default') h+=`<button class="btn btn-ghost btn-sm" onclick="askNotif()">🔔 Ativar notificações do navegador</button>`;
+  $('alerts').innerHTML=h?`<div style="margin-bottom:20px">${h}</div>`:'';
+  try{
+    if(al.length&&Notification.permission==='granted'&&localStorage.getItem('ff_notif')!==todayISO()){
+      localStorage.setItem('ff_notif',todayISO());
+      new Notification('FinanceFlow',{body:al.length+' conta(s) vencida(s) ou a vencer nos próximos '+ALERT_DAYS+' dias'});
+    }
+  }catch(e){}
+}
+function askNotif(){ try{ Notification.requestPermission().then(renderAlerts); }catch(e){} }
+function renderAll(){ renderAlerts(); renderDashboard(); renderSalarios(); renderDespesas(); renderRelatorio(); }
+
+// ---- Exportação ----
+function toggleExp(){ $('exp-menu').classList.toggle('hidden'); }
+document.addEventListener('click',e=>{ if(!e.target.closest('.exp-wrap')) $('exp-menu').classList.add('hidden'); });
+function rep(){ const ym=state.currentMonth; return {ym,t:mn(ym),c:computeMonth(ym),co:getCarryOver(ym)}; }
+function resumo(r){ const c=r.c; return [['Receita do mês (EUR)',c.totalReceita],['Despesas em EUR',c.totalDespEur],['Despesas em BRL (R$)',c.totalDespBrl],
+  ['Despesas BRL convertidas (EUR)',+c.totalDespBrlInEur.toFixed(2)],['Total de despesas (EUR)',+c.totalDesp.toFixed(2)],['Saldo do mês (EUR)',+c.saldo.toFixed(2)],
+  ['Saldo transportado (EUR)',+r.co.toFixed(2)],['Saldo acumulado (EUR)',+(c.saldo+r.co).toFixed(2)],['Taxa EUR/BRL',+(state.eurRate||0).toFixed(4)]]; }
+const recRows=c=>c.sals.map(s=>[s.nome,s.tipo||'Salário',s.valor]);
+const despRows=l=>l.map(d=>[fmtDate(vencOf(d)),d.desc,d.cat,d.moeda,d.valor,+getDespEurValue(d).toFixed(2),(d.parcelado||d.recorrente)?d.parcelaAtual+'/'+d.parcelas:'-',d.pago?'Sim':'Não']);
+function baixar(blob,name){ const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),1000); showToast('Arquivo gerado: '+name,'success'); }
+function semLib(){ showToast('Biblioteca de exportação não carregou. Verifique a internet.','error'); }
+function exportPDF(){
+  if(!window.jspdf) return semLib();
+  const r=rep(), doc=new window.jspdf.jsPDF({orientation:'landscape'});
+  doc.setFontSize(16); doc.text('FinanceFlow - '+r.t,14,16);
+  doc.autoTable({startY:22,head:[['Resumo','Valor']],body:resumo(r).map(x=>[x[0],n2(x[1])]),headStyles:{fillColor:[30,110,85]}});
+  doc.autoTable({startY:doc.lastAutoTable.finalY+8,head:[['Pessoa','Tipo','Valor (EUR)']],body:recRows(r.c).map(x=>[x[0],x[1],n2(x[2])]),headStyles:{fillColor:[30,110,85]}});
+  doc.autoTable({startY:doc.lastAutoTable.finalY+8,head:[H_DESP],body:despRows(r.c.desps).map(x=>[x[0],x[1],x[2],x[3],n2(x[4]),n2(x[5]),x[6],x[7]]),headStyles:{fillColor:[170,60,60]}});
+  baixar(doc.output('blob'),'financeiro-'+r.ym+'.pdf');
+}
+function exportXLSX(){
+  if(!window.XLSX) return semLib();
+  const r=rep(), wb=XLSX.utils.book_new(), add=(n,rows)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),n);
+  add('Resumo',[['Relatório '+r.t],[],...resumo(r)]);
+  add('Receitas',[['Pessoa','Tipo','Valor (EUR)'],...recRows(r.c)]);
+  add('Despesas do mês',[H_DESP,...despRows(r.c.desps)]);
+  add('Todas as despesas',[H_DESP,...despRows([...state.despesas].sort(byVenc))]);
+  XLSX.writeFile(wb,'financeiro-'+r.ym+'.xlsx'); showToast('Arquivo Excel gerado','success');
+}
+function exportDOC(){
+  const r=rep();
+  const tb=(h,rows)=>`<table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-size:10pt"><tr>${h.map(x=>`<th style="background:#e6e6e6">${x}</th>`).join('')}</tr>${rows.map(l=>`<tr>${l.map(x=>`<td>${esc(typeof x==='number'?n2(x):x)}</td>`).join('')}</tr>`).join('')}</table>`;
+  const html=`<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>Relatório</title></head><body style="font-family:Calibri,Arial"><h1>FinanceFlow - ${r.t}</h1><h2>Resumo</h2>${tb(['Item','Valor'],resumo(r))}<h2>Receitas</h2>${tb(['Pessoa','Tipo','Valor (EUR)'],recRows(r.c))}<h2>Despesas</h2>${tb(H_DESP,despRows(r.c.desps))}</body></html>`;
+  baixar(new Blob(['\ufeff',html],{type:'application/msword'}),'financeiro-'+r.ym+'.doc');
+}
+
 init();
 </script>
 </body>
